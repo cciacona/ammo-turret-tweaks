@@ -1,4 +1,9 @@
 ---------------------------------------------------------------------------------------------------
+Version: 1.0.1
+Date: 2026-12-27
+  Bugfixes:
+    - Fixed the turret range multiplier changing the attack and preparation ranges of worms.
+---------------------------------------------------------------------------------------------------
 Version: 1.0.0
 Date: 2026-07-16
   Features:

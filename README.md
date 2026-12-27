@@ -2,7 +2,7 @@
 
 A lightweight Factorio 2.1 mod that adds settings for ammo capacity and turret range.
 
-- Applies the range multiplier to standard, ammo, electric, and fluid turrets, including compatible turrets added by other mods.
+- Applies the range multiplier to standard, ammo, electric, and fluid turrets, including compatible turrets added by other mods. Worms keep their original attack and preparation ranges.
 - A optional single-shot setting also includes rockets, cannon shells, artillery shells, and modded equivalents.
 - Quality bonuses apply after the mod, so they stack with the configured range multiplier.
 

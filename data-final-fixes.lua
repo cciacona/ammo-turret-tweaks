@@ -24,10 +24,24 @@ local turret_types = {
   "fluid-turret"
 }
 
+-- Worms are turrets too. Laser and Tesla turrets also have placeable-enemy,
+-- so player-creation takes precedence over the editor placement flag.
+local function is_enemy_turret(turret)
+  local enemy = turret.subgroup == "enemies"
+  for _, flag in pairs(turret.flags or {}) do
+    if flag == "player-creation" then
+      return false
+    elseif flag == "placeable-enemy" then
+      enemy = true
+    end
+  end
+  return enemy
+end
+
 local function multiply_standard_turret_range(turret)
   local attack_parameters = turret.attack_parameters
 
-  if not attack_parameters or not attack_parameters.range then
+  if not attack_parameters or not attack_parameters.range or is_enemy_turret(turret) then
     return
   end
 

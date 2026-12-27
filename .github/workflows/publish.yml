@@ -1,0 +1,108 @@
+name: Publish to Factorio
+
+on:
+  push:
+    branches: [main]
+  release:
+    types: [released]
+  workflow_dispatch:
+    inputs:
+      publish:
+        description: Upload the current main version to the Factorio Mod Portal
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+# Serialize uploads without letting a validation run displace a release.
+concurrency:
+  group: factorio-${{ (github.event_name == 'release' || inputs.publish) && 'upload' || github.run_id }}
+  cancel-in-progress: false
+
+jobs:
+  package:
+    if: github.event_name != 'workflow_dispatch' || github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Validate version and build mod ZIP
+        id: build
+        shell: bash
+        run: |
+          set -euo pipefail
+          name=$(jq -er '.name | select(. == "ammo-turret-tweaks")' info.json)
+          version=$(jq -er '.version' info.json)
+          if [[ ! "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "::error::Invalid info.json version"
+            exit 1
+          fi
+          if [[ "$GITHUB_EVENT_NAME" == release && "$GITHUB_REF_NAME" != "v$version" && "$GITHUB_REF_NAME" != "$version" ]]; then
+            echo "::error::Release tag must match info.json (expected v$version or $version)"
+            exit 1
+          fi
+          root="${name}_${version}"
+          git archive --format=zip --prefix="$root/" -o "$root.zip" HEAD -- \
+            info.json changelog.txt LICENSE README.md thumbnail.png '*.lua' locale/
+          unzip -t "$root.zip"
+          unzip -p "$root.zip" "$root/info.json" | cmp - info.json
+          echo "archive=$root.zip" >> "$GITHUB_OUTPUT"
+          echo "Validated `$root.zip` from `$GITHUB_SHA`." >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload to Factorio Mod Portal
+        if: github.event_name == 'release' || inputs.publish
+        env:
+          FACTORIO_API_KEY: ${{ secrets.FACTORIO_API_KEY }}
+          ARCHIVE: ${{ steps.build.outputs.archive }}
+        shell: bash
+        run: |
+          node --input-type=module <<'JS'
+          import { readFileSync, appendFileSync } from 'node:fs';
+          const { FACTORIO_API_KEY: key, ARCHIVE: filename } = process.env;
+          const { name, version } = JSON.parse(readFileSync('info.json', 'utf8'));
+          const portal = 'https://mods.factorio.com';
+          function fail(message) {
+            console.error('::error::' + message);
+            process.exit(1);
+          }
+          async function request(stage, url, options = {}) {
+            let response;
+            try {
+              response = await fetch(url, {
+                ...options, redirect: 'error', signal: AbortSignal.timeout(60000)
+              });
+              const data = await response.json();
+              if (response.ok && data && !data.error) return data;
+              const code = /^[A-Za-z]{1,40}$/.test(data?.error ?? '') ? data.error : 'API error';
+              fail(stage + ' failed: HTTP ' + response.status + ' (' + code + ')');
+            } catch {
+              // Never print the temporary upload URL or the authorization header.
+              fail(stage + ' failed. Check the portal before retrying.');
+            }
+          }
+          if (!key?.trim()) fail('Set the FACTORIO_API_KEY repository secret with ModPortal: Upload Mods permission.');
+          const mod = await request('Version check', portal + '/api/mods/' + name);
+          if (!Array.isArray(mod.releases)) fail('Could not verify existing versions.');
+          if (mod.releases.some(r => r.version === version)) {
+            console.log('Version ' + version + ' already exists. Skipping upload.');
+            appendFileSync(process.env.GITHUB_STEP_SUMMARY, 'Already on the portal. No upload made.\n');
+            process.exit(0);
+          }
+          const init = new FormData();
+          init.set('mod', name);
+          const { upload_url } = await request('Upload authorization', portal + '/api/v2/mods/releases/init_upload', {
+            method: 'POST', headers: { Authorization: 'Bearer ' + key.trim() }, body: init
+          });
+          if (!URL.canParse(upload_url) || new URL(upload_url).protocol !== 'https:') fail('Invalid upload URL.');
+          const file = new FormData();
+          file.set('file', new Blob([readFileSync(filename)], { type: 'application/zip' }), filename);
+          const result = await request('ZIP upload', upload_url, { method: 'POST', body: file });
+          if (result.success !== true) fail('Upload unconfirmed. Check the portal before retrying.');
+          const message = 'Published [' + name + ' ' + version + '](' + portal + '/mod/' + name + '/downloads).';
+          console.log(message);
+          appendFileSync(process.env.GITHUB_STEP_SUMMARY, message + '\n');
+          JS

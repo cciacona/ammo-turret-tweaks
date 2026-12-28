@@ -17,7 +17,7 @@ permissions:
 
 # Serialize uploads without letting a validation run displace a release.
 concurrency:
-  group: factorio-${{ (github.event_name == 'release' || inputs.publish || (github.event_name == 'push' && github.ref == 'refs/heads/main' && github.event.before == 'ab4a9abf027f32bd58a6f990aa47190f340acc7a')) && 'upload' || github.run_id }}
+  group: factorio-${{ (github.event_name == 'release' || inputs.publish) && 'upload' || github.run_id }}
   cancel-in-progress: false
 
 jobs:
@@ -51,10 +51,10 @@ jobs:
           unzip -t "$root.zip"
           unzip -p "$root.zip" "$root/info.json" | cmp - info.json
           echo "archive=$root.zip" >> "$GITHUB_OUTPUT"
-          echo "Validated $root.zip from $GITHUB_SHA." >> "$GITHUB_STEP_SUMMARY"
+          echo "Validated `$root.zip` from `$GITHUB_SHA`." >> "$GITHUB_STEP_SUMMARY"
 
       - name: Upload to Factorio Mod Portal
-        if: github.event_name == 'release' || inputs.publish || ((github.event_name == 'push' && github.ref == 'refs/heads/main' && github.event.before == 'ab4a9abf027f32bd58a6f990aa47190f340acc7a') && steps.build.outputs.archive == 'ammo-turret-tweaks_1.0.1.zip')
+        if: github.event_name == 'release' || inputs.publish
         env:
           FACTORIO_API_KEY: ${{ secrets.FACTORIO_API_KEY }}
           ARCHIVE: ${{ steps.build.outputs.archive }}
